@@ -2,149 +2,251 @@ import kfa.model.*;
 import kfa.exception.*;
 import kfa.service.*;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+
 public class Main {
 
-    // Generates Student ID (e.g., "RABSH452" for Rabin Shrestha)
-    public static String generateMemberId(String fullName) {
-        if (fullName == null || fullName.trim().isEmpty()) {
-            return "KFA000";
+    // =======================================================
+    // SECTION A1: TITLE SANITIZATION (No Regex)
+    // =======================================================
+    public static String sanitizeTitle(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return "";
         }
 
-        String cleanName = fullName.trim();
-        String[] nameParts = cleanName.split(" ");
+        String cleanRaw = raw.trim();
+        // Split by space to collapse runs of spaces
+        String[] words = cleanRaw.split(" ");
+        StringBuilder titleCaseBuilder = new StringBuilder();
 
-        // First 3 letters of first name
-        String firstPart = nameParts[0];
-        if (firstPart.length() >= 3) {
-            firstPart = firstPart.substring(0, 3).toUpperCase();
-        } else {
-            firstPart = firstPart.toUpperCase();
-        }
-
-        // First 2 letters of last name, or "NP" if single name
-        String lastPart = "";
-        if (nameParts.length > 1) {
-            String lastName = nameParts[nameParts.length - 1];
-            if (lastName.length() >= 2) {
-                lastPart = lastName.substring(0, 2).toUpperCase();
-            } else {
-                lastPart = lastName.toUpperCase();
+        for (String word : words) {
+            if (!word.isEmpty()) {
+                String formattedWord = word.substring(0, 1).toUpperCase() + word.substring(1).toLowerCase();
+                titleCaseBuilder.append(formattedWord).append(" ");
             }
-        } else {
-            lastPart = "NP"; // Default fallback for single-word names
         }
-
-        int randomCode = (int) (Math.random() * 900) + 100;
-        return firstPart + lastPart + randomCode;
+        return titleCaseBuilder.toString().trim();
     }
 
-    // Validates 13-digit ISBN without using regular expressions
-    public static boolean isValidIsbn(String isbn) {
-        if (isbn == null || isbn.length() != 13) return false;
-        if (isbn.charAt(0) == '0') return false; // Rule: cannot start with 0
+    // =======================================================
+    // SECTION A2: RECEIPT GENERATOR & STRING COMPARISON DEMO
+    // =======================================================
+    public static String generateReceiptText(String memberName, LibraryItem item) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("--------------------------------------------------\n");
+        sb.append("               KFA LIBRARY BORROW RECEIPT         \n");
+        sb.append("--------------------------------------------------\n");
+        sb.append(" Member Name : ").append(memberName).append("\n");
+        sb.append(" Item Title  : ").append(item.getTitle()).append("\n");
+        sb.append(" Return Window: ").append(item.getLendingPeriodDays()).append(" Days\n");
+        sb.append(" Due Date    : [Placeholder: +").append(item.getLendingPeriodDays()).append(" Days from Today]\n");
+        sb.append("--------------------------------------------------\n");
+        return sb.toString();
+    }
 
-        // Ensures all characters are numeric digits
-        for (int i = 0; i < isbn.length(); i++) {
-            if (!Character.isDigit(isbn.charAt(i))) {
-                return false;
+    public static void demonstrateEqualsTrap() {
+        // Constructing one string explicitly using new String() forces separate heap memory creation
+        String isbn1 = "9780070617131";
+        String isbn2 = new String("9780070617131");
+
+        System.out.println("String Comparison Test:");
+        System.out.println("  isbn1 == isbn2      : " + (isbn1 == isbn2) + " (Fails: compares memory addresses)");
+        System.out.println("  isbn1.equals(isbn2) : " + (isbn1.equals(isbn2)) + " (Passes: compares character contents)");
+    }
+
+    // =======================================================
+    // SECTION B1: 2D SHELF GRID MANAGEMENT (5x10 Grid)
+    // =======================================================
+    public static String placeOnShelf(String[][] shelves, String isbn) {
+        for (int row = 0; row < shelves.length; row++) {
+            for (int col = 0; col < shelves[row].length; col++) {
+                if (shelves[row][col] == null || shelves[row][col].isEmpty()) {
+                    shelves[row][col] = isbn;
+                    return "Shelf Row " + (row + 1) + ", Slot " + (col + 1);
+                }
             }
         }
+        return "-1,-1"; // Grid full fallback
+    }
+
+    public static void printShelves(String[][] shelves) {
+        System.out.println("\n--- PHYSICAL SHELF GRID LAYOUT (5 x 10) ---");
+        for (int r = 0; r < shelves.length; r++) {
+            System.out.print("Shelf " + (r + 1) + ": [ ");
+            for (int c = 0; c < shelves[r].length; c++) {
+                String val = (shelves[r][c] == null || shelves[r][c].isEmpty()) ? "---EMPTY---" : shelves[r][c];
+                System.out.print(val + " ");
+            }
+            System.out.println("]");
+        }
+    }
+
+    // =======================================================
+    // SECTION B2: ARRAY SCANS & IN-PLACE REVERSAL
+    // =======================================================
+    public static Book findMostExpensive(Book[] books) {
+        if (books == null || books.length == 0) return null;
+        Book priciest = books[0];
+        for (int i = 1; i < books.length; i++) {
+            if (books[i].getPrice() > priciest.getPrice()) {
+                priciest = books[i];
+            }
+        }
+        return priciest;
+    }
+
+    public static void reverseInPlace(Book[] books) {
+        if (books == null) return;
+        int left = 0;
+        int right = books.length - 1;
+        while (left < right) {
+            Book temp = books[left];
+            books[left] = books[right];
+            books[right] = temp;
+            left++;
+            right--;
+        }
+    }
+
+    // =======================================================
+    // SECTION D1: HASHSET BORROW TRACKER
+    // =======================================================
+    private static HashSet<String> currentlyBorrowed = new HashSet<>();
+
+    public static boolean borrowIsbn(String isbn) {
+        if (currentlyBorrowed.contains(isbn)) {
+            return false; // Prevents double borrowing
+        }
+        currentlyBorrowed.add(isbn);
         return true;
     }
 
-    // Builds a multi-line output string using StringBuilder
-    public static String buildCatalogueReport(LibraryItem[] items, String searchKeyword) {
-        StringBuilder builder = new StringBuilder();
-        builder.append("\n===============================================\n");
-        builder.append("       KFA LIBRARY SEARCH & CATALOGUE REPORT   \n");
-        builder.append("===============================================\n");
+    public static void returnIsbn(String isbn) {
+        currentlyBorrowed.remove(isbn);
+    }
 
-        for (LibraryItem item : items) {
-            String titleLower = item.getTitle().toLowerCase();
-            String queryLower = (searchKeyword == null) ? "" : searchKeyword.toLowerCase();
+    // =======================================================
+    // SECTION D2 & D3: HASHMAP LOOKUP & FREQUENCY REPORT
+    // =======================================================
+    public static Book findByIsbn(HashMap<String, Book> isbnIndex, String isbn) {
+        return isbnIndex.get(isbn); // Instant O(1) lookup
+    }
 
-            // Adds matching books straight to the StringBuilder
-            if (queryLower.isEmpty() || titleLower.contains(queryLower)) {
-                builder.append("• ").append(item.getTitle())
-                        .append(" | Status: ").append(item.isAvailable() ? "In Stock" : "Borrowed")
-                        .append(" | Return Window: ").append(item.getLendingPeriodDays()).append(" Days\n");
+    public static void processMostBorrowedReport(String[] borrowLog) {
+        HashMap<String, Integer> borrowFrequency = new HashMap<>();
+
+        for (String title : borrowLog) {
+            borrowFrequency.put(title, borrowFrequency.getOrDefault(title, 0) + 1);
+        }
+
+        String mostPopular = null;
+        int maxCount = 0;
+
+        for (Map.Entry<String, Integer> entry : borrowFrequency.entrySet()) {
+            if (entry.getValue() > maxCount) {
+                maxCount = entry.getValue();
+                mostPopular = entry.getKey();
             }
         }
-        return builder.toString();
+
+        System.out.println("Most Borrowed Resource: '" + mostPopular + "' with " + maxCount + " borrow transactions.");
     }
 
+    // =======================================================
+    // MAIN RUNNER
+    // =======================================================
     public static void main(String[] args) {
         System.out.println("=========================================================");
-        System.out.println("    KFA COLLEGE LIBRARY AUTOMATION SYSTEM (KATHMANDU)    ");
+        System.out.println("   KFA COLLEGE LIBRARY AUTOMATION SYSTEM - LEVEL 2       ");
         System.out.println("=========================================================\n");
 
-        // Textbook objects based on CS subjects
-        Book b1 = new Book("Object-Oriented Programming with Java", "Dr. Balagurusamy", "9780070617131", 750.00);
-        Book b2 = new Book("Data Communication & Networking (DCN)", "Behrouz A. Forouzan", "9780072967753", 1150.00);
-        Book b3 = new Book("Computer Organization & Architecture", "William Stallings", "9780132936330", 980.00);
-        Book b4 = new Book("Cyber Security Fundamentals & Ethical Hacking", "Rabin Karki", "9780128021194", 890.00);
+        // --- SECTION A ---
+        System.out.println("--- SECTION A: DATA CLEANING & STRING UTILITIES ---");
+        System.out.println("Sanitized Title 1: " + sanitizeTitle("  the GREAT   gatsby "));
+        System.out.println("Sanitized Title 2: " + sanitizeTitle("  object   oriented   PROGRAMMING  "));
+        System.out.println();
 
-        Magazine m1 = new Magazine("Nepal IT & Tech Review", "9771234567890", 200.00, 102);
-        DVD d1 = new DVD("Ethical Hacking & Cyber Sec Practical Labs", "9789937854123", 450.00, 120);
+        demonstrateEqualsTrap();
+        System.out.println();
 
-        // Polymorphic array containing all item types
-        LibraryItem[] catalog = new LibraryItem[] { b1, b2, b3, b4, m1, d1 };
+        Book sampleBook = new Book("Data Communication & Networking", "Forouzan", "9780072967753", 1150.0);
+        System.out.println(generateReceiptText("Rabin Shrestha", sampleBook));
 
-        System.out.println("--- SECTION A & B: CS/IT RESOURCE CATALOGUE ---");
-        for (LibraryItem item : catalog) {
-            // Polymorphism calls child-specific toString() and getLendingPeriodDays() automatically
-            System.out.println(item);
-            System.out.println("   Lending Duration: " + item.getLendingPeriodDays() + " days");
+        // --- SECTION B ---
+        System.out.println("--- SECTION B: 2D GRID SHELVES & ARRAY UTILITIES ---");
+        String[][] shelves = new String[5][10]; // 5 shelves, 10 slots each
+        for (int r = 0; r < 5; r++) {
+            for (int c = 0; c < 10; c++) {
+                shelves[r][c] = "";
+            }
         }
-        System.out.println("\nTotal Registered Books: " + Book.getTotalBooks());
 
-        System.out.println("\n--- SECTION C: LIBRARY ISSUING & RETURN TRANSACTIONS ---");
+        System.out.println("Placing ISBN '9780070617131' -> Position: " + placeOnShelf(shelves, "9780070617131"));
+        System.out.println("Placing ISBN '9780072967753' -> Position: " + placeOnShelf(shelves, "9780072967753"));
+        printShelves(shelves);
+
+        Book b1 = new Book("Java Programming", "Balagurusamy", "9780070617131", 750.00);
+        Book b2 = new Book("Data Communication", "Forouzan", "9780072967753", 1150.00);
+        Book b3 = new Book("Computer Architecture", "Stallings", "9780132936330", 980.00);
+        Book b4 = new Book("Ethical Hacking", "Karki", "9780128021194", 890.00);
+        Book b5 = new Book("Operating Systems", "Silberschatz", "9781118063330", 1300.00);
+
+        Book[] bookArr = new Book[] { b1, b2, b3, b4, b5 };
+        System.out.println("\nPriciest Book: " + findMostExpensive(bookArr).getTitle());
+
+        System.out.println("\nReversing Array In-Place...");
+        reverseInPlace(bookArr);
+        System.out.println("First item after reverse: " + bookArr[0].getTitle());
+
+        // --- SECTION C ---
+        System.out.println("\n--- SECTION C: ARRAYLIST MIGRATION, COMPARATORS & UNDO ---");
         LibrarySystem library = new LibrarySystem();
+        library.addItem(b1);
+        library.addItem(b2);
+        library.addItem(b3);
+        library.addItem(b4);
+        library.addItem(b5);
 
-        // 1. Valid issue
-        handleIssue(library, b1);
-
-        // 2. Issuing an already taken book (Triggers BookNotAvailableException)
-        handleIssue(library, b1);
-
-        // 3. Returning late (Triggers ItemOverdueException)
-        handleReturn(library, b1, 4);
-
-        // 4. Returning on time
-        handleReturn(library, b2, 0);
-
-        System.out.println("\n--- SECTION D: STUDENT ID GENERATION & SEARCH ---");
-        System.out.println("Member ID (Aarav Shrestha) : " + generateMemberId("Aarav Shrestha"));
-        System.out.println("Member ID (Aayush)         : " + generateMemberId("Aayush"));
-        System.out.println("Member ID (Sita Adhikari)   : " + generateMemberId("Sita Adhikari"));
-
-        System.out.println("\nISBN Validation Check:");
-        System.out.println("  '9780070617131' (Valid ISBN)        : " + isValidIsbn("9780070617131"));
-        System.out.println("  '0780070617131' (Invalid - Starts 0): " + isValidIsbn("0780070617131"));
-
-        // Filter search using keyword "Cyber"
-        System.out.println(buildCatalogueReport(catalog, "Cyber"));
-    }
-
-    private static void handleIssue(LibrarySystem library, LibraryItem item) {
-        try {
-            library.borrowItem(item);
-        } catch (BookNotAvailableException e) {
-            System.out.println("Exception Caught: " + e.getMessage());
-        } finally {
-            // Confirmation line executed every time
-            System.out.println("Transaction log finalized for: " + item.getTitle());
+        System.out.println("\nSorting Catalogue by Price (Ascending):");
+        library.sortByPriceAscending();
+        for (LibraryItem item : library.getCatalogue()) {
+            System.out.println("  " + item.getTitle() + " - Rs " + item.getPrice());
         }
-    }
 
-    private static void handleReturn(LibrarySystem library, LibraryItem item, int daysLate) {
-        try {
-            library.returnItem(item, daysLate);
-        } catch (ItemOverdueException e) {
-            System.out.println("Exception Caught: " + e.getMessage() + " [Days Overdue: " + e.getDaysOverdue() + "]");
-        } finally {
-            // Confirmation line executed every time
-            System.out.println("Transaction log finalized for: " + item.getTitle());
+        System.out.println("\nSorting Catalogue Alphabetically by Title:");
+        library.sortByTitleAlphabetical();
+        for (LibraryItem item : library.getCatalogue()) {
+            System.out.println("  " + item.getTitle());
         }
+
+        System.out.println("\nTesting Remove and Undo:");
+        library.removeItem("9780072967753"); // Removes Data Communication
+        System.out.println("Catalogue count after removal: " + library.getCatalogue().size());
+        library.undoRemove(); // Restores item back
+        System.out.println("Catalogue count after undo: " + library.getCatalogue().size());
+
+        // --- SECTION D ---
+        System.out.println("\n--- SECTION D: HASHSET & HASHMAP OPTIMIZATIONS ---");
+        System.out.println("Borrowing '9780070617131': " + borrowIsbn("9780070617131"));
+        System.out.println("Borrowing '9780070617131' again (Double Borrow Check): " + borrowIsbn("9780070617131"));
+        returnIsbn("9780070617131");
+        System.out.println("Returned '9780070617131'. Borrowing again: " + borrowIsbn("9780070617131"));
+
+        HashMap<String, Book> isbnIndex = new HashMap<>();
+        isbnIndex.put(b1.getIsbn(), b1);
+        isbnIndex.put(b2.getIsbn(), b2);
+
+        Book fetched = findByIsbn(isbnIndex, "9780070617131");
+        System.out.println("\nInstant HashMap Lookup for '9780070617131': " + fetched.getTitle());
+
+        String[] borrowLog = {
+                "Java Programming", "Data Communication", "Java Programming",
+                "Ethical Hacking", "Java Programming", "Data Communication"
+        };
+        System.out.println();
+        processMostBorrowedReport(borrowLog);
     }
 }
