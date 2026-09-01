@@ -1,252 +1,232 @@
 import kfa.model.*;
-import kfa.exception.*;
-import kfa.service.*;
+import kfa.worker.*;
 
-import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.Collections;
 import java.util.HashSet;
-import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class Main {
 
     // =======================================================
-    // SECTION A1: TITLE SANITIZATION (No Regex)
+    // SECTION A: THREAD CREATION, LIFECYCLE & PRIORITIES
     // =======================================================
-    public static String sanitizeTitle(String raw) {
-        if (raw == null || raw.trim().isEmpty()) {
-            return "";
-        }
+    public static void runSectionA() throws InterruptedException {
+        System.out.println("=========================================================");
+        System.out.println("   SECTION A: THREAD CREATION & LIFECYCLE DEMONSTRATION  ");
+        System.out.println("=========================================================");
 
-        String cleanRaw = raw.trim();
-        // Split by space to collapse runs of spaces
-        String[] words = cleanRaw.split(" ");
-        StringBuilder titleCaseBuilder = new StringBuilder();
+        KioskWorker k1 = new KioskWorker("Kiosk-1");
+        KioskWorker k2 = new KioskWorker("Kiosk-2");
+        KioskWorker k3 = new KioskWorker("Kiosk-3");
 
-        for (String word : words) {
-            if (!word.isEmpty()) {
-                String formattedWord = word.substring(0, 1).toUpperCase() + word.substring(1).toLowerCase();
-                titleCaseBuilder.append(formattedWord).append(" ");
-            }
-        }
-        return titleCaseBuilder.toString().trim();
+        Thread r1 = new Thread(new ReportWorker("Nightly-Inventory"), "ReportThread-1");
+        Thread r2 = new Thread(new ReportWorker("Audit-Log"), "ReportThread-2");
+
+        // Section A2: Priority Scheduling Hint
+        k1.setPriority(Thread.MAX_PRIORITY); // Priority 10
+        k3.setPriority(Thread.MIN_PRIORITY); // Priority 1
+
+        // Observing state transition: NEW -> RUNNABLE
+        System.out.println("Kiosk-1 State BEFORE start(): " + k1.getState());
+        k1.start();
+        System.out.println("Kiosk-1 State AFTER start() : " + k1.getState());
+
+        k2.start();
+        k3.start();
+        r1.start();
+        r2.start();
+
+        // Using join() to wait for all threads to complete
+        k1.join();
+        k2.join();
+        k3.join();
+        r1.join();
+        r2.join();
+
+        System.out.println("\n>>> All KFA services closed for the night.\n");
     }
 
     // =======================================================
-    // SECTION A2: RECEIPT GENERATOR & STRING COMPARISON DEMO
+    // SECTION B: RACE CONDITIONS & SYNCHRONIZATION
     // =======================================================
-    public static String generateReceiptText(String memberName, LibraryItem item) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("--------------------------------------------------\n");
-        sb.append("               KFA LIBRARY BORROW RECEIPT         \n");
-        sb.append("--------------------------------------------------\n");
-        sb.append(" Member Name : ").append(memberName).append("\n");
-        sb.append(" Item Title  : ").append(item.getTitle()).append("\n");
-        sb.append(" Return Window: ").append(item.getLendingPeriodDays()).append(" Days\n");
-        sb.append(" Due Date    : [Placeholder: +").append(item.getLendingPeriodDays()).append(" Days from Today]\n");
-        sb.append("--------------------------------------------------\n");
-        return sb.toString();
-    }
+    public static void runSectionB() throws InterruptedException {
+        System.out.println("=========================================================");
+        System.out.println("   SECTION B: RACE CONDITIONS & SYNCHRONIZATION TEST     ");
+        System.out.println("=========================================================");
 
-    public static void demonstrateEqualsTrap() {
-        // Constructing one string explicitly using new String() forces separate heap memory creation
-        String isbn1 = "9780070617131";
-        String isbn2 = new String("9780070617131");
+        // Test B1: Unsynchronized Race Condition
+        Book testBook1 = new Book("Java Concurrency in Practice", "Goetz", "9780321349606", 1200.00);
+        testBook1.setCopiesAvailable(3);
+        AtomicInteger successUnsync = new AtomicInteger(0);
 
-        System.out.println("String Comparison Test:");
-        System.out.println("  isbn1 == isbn2      : " + (isbn1 == isbn2) + " (Fails: compares memory addresses)");
-        System.out.println("  isbn1.equals(isbn2) : " + (isbn1.equals(isbn2)) + " (Passes: compares character contents)");
-    }
-
-    // =======================================================
-    // SECTION B1: 2D SHELF GRID MANAGEMENT (5x10 Grid)
-    // =======================================================
-    public static String placeOnShelf(String[][] shelves, String isbn) {
-        for (int row = 0; row < shelves.length; row++) {
-            for (int col = 0; col < shelves[row].length; col++) {
-                if (shelves[row][col] == null || shelves[row][col].isEmpty()) {
-                    shelves[row][col] = isbn;
-                    return "Shelf Row " + (row + 1) + ", Slot " + (col + 1);
+        Thread[] threads1 = new Thread[10];
+        for (int i = 0; i < 10; i++) {
+            threads1[i] = new Thread(() -> {
+                if (testBook1.borrowCopyUnsynchronized()) {
+                    successUnsync.incrementAndGet();
                 }
+            });
+            threads1[i].start();
+        }
+        for (Thread t : threads1) t.join();
+
+        System.out.println("B1. Unsynchronized Borrow Results:");
+        System.out.println("    Successful Borrows: " + successUnsync.get() + " (Initial Stock: 3)");
+        System.out.println("    Remaining Stock   : " + testBook1.getCopiesAvailable() + " [Race condition if negative or stock corrupted!]");
+
+        // Test B2: Synchronized Fix
+        Book testBook2 = new Book("Java Concurrency in Practice", "Goetz", "9780321349606", 1200.00);
+        testBook2.setCopiesAvailable(3);
+        AtomicInteger successSync = new AtomicInteger(0);
+
+        Thread[] threads2 = new Thread[10];
+        for (int i = 0; i < 10; i++) {
+            threads2[i] = new Thread(() -> {
+                if (testBook2.borrowCopySynchronized()) {
+                    successSync.incrementAndGet();
+                }
+            });
+            threads2[i].start();
+        }
+        for (Thread t : threads2) t.join();
+
+        System.out.println("\nB2. Synchronized Borrow Results:");
+        System.out.println("    Successful Borrows: " + successSync.get() + " (Initial Stock: 3)");
+        System.out.println("    Remaining Stock   : " + testBook2.getCopiesAvailable() + " [Safely stopped at 0!]");
+
+        // Test B3: Lock-free AtomicInteger Fix
+        Book testBook3 = new Book("Java Concurrency in Practice", "Goetz", "9780321349606", 1200.00);
+        AtomicInteger successAtomic = new AtomicInteger(0);
+
+        Thread[] threads3 = new Thread[10];
+        for (int i = 0; i < 10; i++) {
+            threads3[i] = new Thread(() -> {
+                if (testBook3.borrowCopyAtomic()) {
+                    successAtomic.incrementAndGet();
+                }
+            });
+            threads3[i].start();
+        }
+        for (Thread t : threads3) t.join();
+
+        System.out.println("\nB3. AtomicInteger Lock-Free Results:");
+        System.out.println("    Successful Borrows: " + successAtomic.get() + " (Initial Stock: 3)");
+        System.out.println("    Remaining Stock   : " + testBook3.getAtomicCopies().get() + " [Thread-safe lock-free!]\n");
+    }
+
+    // =======================================================
+    // SECTION C: INTER-THREAD COMMUNICATION (PRODUCER/CONSUMER)
+    // =======================================================
+    public static void runSectionC() throws InterruptedException {
+        System.out.println("=========================================================");
+        System.out.println("   SECTION C: PRODUCER / CONSUMER (RETURNS CART DEMO)    ");
+        System.out.println("=========================================================");
+
+        ReturnsCart cart = new ReturnsCart(5); // Shared cart capacity = 5
+        int totalItems = 6;
+
+        // Consumer Thread (Librarian)
+        Thread librarianThread = new Thread(new Librarian(cart, totalItems), "Librarian");
+
+        // Producer Threads (Kiosk Drops)
+        Runnable kioskProducer = () -> {
+            try {
+                cart.addReturn("Book: Clean Code");
+                Thread.sleep(100);
+                cart.addReturn("Book: Design Patterns");
+                Thread.sleep(100);
+                cart.addReturn("Book: The Pragmatic Programmer");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
-        }
-        return "-1,-1"; // Grid full fallback
-    }
+        };
 
-    public static void printShelves(String[][] shelves) {
-        System.out.println("\n--- PHYSICAL SHELF GRID LAYOUT (5 x 10) ---");
-        for (int r = 0; r < shelves.length; r++) {
-            System.out.print("Shelf " + (r + 1) + ": [ ");
-            for (int c = 0; c < shelves[r].length; c++) {
-                String val = (shelves[r][c] == null || shelves[r][c].isEmpty()) ? "---EMPTY---" : shelves[r][c];
-                System.out.print(val + " ");
+        Thread p1 = new Thread(kioskProducer, "KioskProducer-1");
+        Thread p2 = new Thread(() -> {
+            try {
+                cart.addReturn("Book: Head First Java");
+                Thread.sleep(100);
+                cart.addReturn("Book: Refactoring");
+                Thread.sleep(100);
+                cart.addReturn("Book: Code Complete");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
-            System.out.println("]");
-        }
+        }, "KioskProducer-2");
+
+        librarianThread.start();
+        p1.start();
+        p2.start();
+
+        p1.join();
+        p2.join();
+        librarianThread.join();
+
+        System.out.println("\n>>> Producer-Consumer handoff completed successfully without deadlock.\n");
     }
 
     // =======================================================
-    // SECTION B2: ARRAY SCANS & IN-PLACE REVERSAL
+    // SECTION D: EXECUTOR SERVICE & THREAD-SAFE COLLECTIONS
     // =======================================================
-    public static Book findMostExpensive(Book[] books) {
-        if (books == null || books.length == 0) return null;
-        Book priciest = books[0];
-        for (int i = 1; i < books.length; i++) {
-            if (books[i].getPrice() > priciest.getPrice()) {
-                priciest = books[i];
-            }
-        }
-        return priciest;
-    }
+    public static void runSectionD() throws InterruptedException, ExecutionException {
+        System.out.println("=========================================================");
+        System.out.println("   SECTION D: EXECUTOR SERVICE & CONCURRENT COLLECTIONS ");
+        System.out.println("=========================================================");
 
-    public static void reverseInPlace(Book[] books) {
-        if (books == null) return;
-        int left = 0;
-        int right = books.length - 1;
-        while (left < right) {
-            Book temp = books[left];
-            books[left] = books[right];
-            books[right] = temp;
-            left++;
-            right--;
-        }
-    }
+        // D1. Fixed Thread Pool Execution
+        ExecutorService executor = Executors.newFixedThreadPool(4);
 
-    // =======================================================
-    // SECTION D1: HASHSET BORROW TRACKER
-    // =======================================================
-    private static HashSet<String> currentlyBorrowed = new HashSet<>();
-
-    public static boolean borrowIsbn(String isbn) {
-        if (currentlyBorrowed.contains(isbn)) {
-            return false; // Prevents double borrowing
-        }
-        currentlyBorrowed.add(isbn);
-        return true;
-    }
-
-    public static void returnIsbn(String isbn) {
-        currentlyBorrowed.remove(isbn);
-    }
-
-    // =======================================================
-    // SECTION D2 & D3: HASHMAP LOOKUP & FREQUENCY REPORT
-    // =======================================================
-    public static Book findByIsbn(HashMap<String, Book> isbnIndex, String isbn) {
-        return isbnIndex.get(isbn); // Instant O(1) lookup
-    }
-
-    public static void processMostBorrowedReport(String[] borrowLog) {
-        HashMap<String, Integer> borrowFrequency = new HashMap<>();
-
-        for (String title : borrowLog) {
-            borrowFrequency.put(title, borrowFrequency.getOrDefault(title, 0) + 1);
+        System.out.println("D1. Submitting 8 transaction tasks to FixedThreadPool(4)...");
+        for (int i = 1; i <= 8; i++) {
+            final int taskId = i;
+            executor.submit(() -> {
+                System.out.println("   [Pool Worker " + Thread.currentThread().getName() + "] Processing transaction #" + taskId);
+                try { Thread.sleep(200); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            });
         }
 
-        String mostPopular = null;
-        int maxCount = 0;
+        // D2. Callable & Future
+        Callable<Integer> copyCountTask = () -> {
+            // Recomputes total available copies across catalogue
+            return 3 + 3 + 3; // Simulated computation return
+        };
 
-        for (Map.Entry<String, Integer> entry : borrowFrequency.entrySet()) {
-            if (entry.getValue() > maxCount) {
-                maxCount = entry.getValue();
-                mostPopular = entry.getKey();
-            }
+        Future<Integer> futureResult = executor.submit(copyCountTask);
+        // future.get() blocks until the worker thread completes the task
+        System.out.println("\nD2. Callable Future Result (Total Stock): " + futureResult.get());
+
+        executor.shutdown();
+        executor.awaitTermination(5, TimeUnit.SECONDS);
+
+        // D3. Thread-Safe Collections (Collections.synchronizedSet)
+        Set<String> safeBorrowedSet = Collections.synchronizedSet(new HashSet<>());
+        ExecutorService pool = Executors.newFixedThreadPool(10);
+
+        for (int i = 0; i < 100; i++) {
+            final String isbn = "ISBN-" + (i % 10);
+            pool.submit(() -> safeBorrowedSet.add(isbn));
         }
 
-        System.out.println("Most Borrowed Resource: '" + mostPopular + "' with " + maxCount + " borrow transactions.");
+        pool.shutdown();
+        pool.awaitTermination(5, TimeUnit.SECONDS);
+
+        System.out.println("\nD3. Concurrent Collection Test:");
+        System.out.println("    Synchronized Set Final Size: " + safeBorrowedSet.size() + " (Expected: 10 distinct items)");
     }
 
     // =======================================================
-    // MAIN RUNNER
+    // MAIN ENTRY POINT
     // =======================================================
     public static void main(String[] args) {
-        System.out.println("=========================================================");
-        System.out.println("   KFA COLLEGE LIBRARY AUTOMATION SYSTEM - LEVEL 2       ");
-        System.out.println("=========================================================\n");
-
-        // --- SECTION A ---
-        System.out.println("--- SECTION A: DATA CLEANING & STRING UTILITIES ---");
-        System.out.println("Sanitized Title 1: " + sanitizeTitle("  the GREAT   gatsby "));
-        System.out.println("Sanitized Title 2: " + sanitizeTitle("  object   oriented   PROGRAMMING  "));
-        System.out.println();
-
-        demonstrateEqualsTrap();
-        System.out.println();
-
-        Book sampleBook = new Book("Data Communication & Networking", "Forouzan", "9780072967753", 1150.0);
-        System.out.println(generateReceiptText("Rabin Shrestha", sampleBook));
-
-        // --- SECTION B ---
-        System.out.println("--- SECTION B: 2D GRID SHELVES & ARRAY UTILITIES ---");
-        String[][] shelves = new String[5][10]; // 5 shelves, 10 slots each
-        for (int r = 0; r < 5; r++) {
-            for (int c = 0; c < 10; c++) {
-                shelves[r][c] = "";
-            }
+        try {
+            runSectionA();
+            runSectionB();
+            runSectionC();
+            runSectionD();
+        } catch (Exception e) {
+            e.printStackTrace();
         }
-
-        System.out.println("Placing ISBN '9780070617131' -> Position: " + placeOnShelf(shelves, "9780070617131"));
-        System.out.println("Placing ISBN '9780072967753' -> Position: " + placeOnShelf(shelves, "9780072967753"));
-        printShelves(shelves);
-
-        Book b1 = new Book("Java Programming", "Balagurusamy", "9780070617131", 750.00);
-        Book b2 = new Book("Data Communication", "Forouzan", "9780072967753", 1150.00);
-        Book b3 = new Book("Computer Architecture", "Stallings", "9780132936330", 980.00);
-        Book b4 = new Book("Ethical Hacking", "Karki", "9780128021194", 890.00);
-        Book b5 = new Book("Operating Systems", "Silberschatz", "9781118063330", 1300.00);
-
-        Book[] bookArr = new Book[] { b1, b2, b3, b4, b5 };
-        System.out.println("\nPriciest Book: " + findMostExpensive(bookArr).getTitle());
-
-        System.out.println("\nReversing Array In-Place...");
-        reverseInPlace(bookArr);
-        System.out.println("First item after reverse: " + bookArr[0].getTitle());
-
-        // --- SECTION C ---
-        System.out.println("\n--- SECTION C: ARRAYLIST MIGRATION, COMPARATORS & UNDO ---");
-        LibrarySystem library = new LibrarySystem();
-        library.addItem(b1);
-        library.addItem(b2);
-        library.addItem(b3);
-        library.addItem(b4);
-        library.addItem(b5);
-
-        System.out.println("\nSorting Catalogue by Price (Ascending):");
-        library.sortByPriceAscending();
-        for (LibraryItem item : library.getCatalogue()) {
-            System.out.println("  " + item.getTitle() + " - Rs " + item.getPrice());
-        }
-
-        System.out.println("\nSorting Catalogue Alphabetically by Title:");
-        library.sortByTitleAlphabetical();
-        for (LibraryItem item : library.getCatalogue()) {
-            System.out.println("  " + item.getTitle());
-        }
-
-        System.out.println("\nTesting Remove and Undo:");
-        library.removeItem("9780072967753"); // Removes Data Communication
-        System.out.println("Catalogue count after removal: " + library.getCatalogue().size());
-        library.undoRemove(); // Restores item back
-        System.out.println("Catalogue count after undo: " + library.getCatalogue().size());
-
-        // --- SECTION D ---
-        System.out.println("\n--- SECTION D: HASHSET & HASHMAP OPTIMIZATIONS ---");
-        System.out.println("Borrowing '9780070617131': " + borrowIsbn("9780070617131"));
-        System.out.println("Borrowing '9780070617131' again (Double Borrow Check): " + borrowIsbn("9780070617131"));
-        returnIsbn("9780070617131");
-        System.out.println("Returned '9780070617131'. Borrowing again: " + borrowIsbn("9780070617131"));
-
-        HashMap<String, Book> isbnIndex = new HashMap<>();
-        isbnIndex.put(b1.getIsbn(), b1);
-        isbnIndex.put(b2.getIsbn(), b2);
-
-        Book fetched = findByIsbn(isbnIndex, "9780070617131");
-        System.out.println("\nInstant HashMap Lookup for '9780070617131': " + fetched.getTitle());
-
-        String[] borrowLog = {
-                "Java Programming", "Data Communication", "Java Programming",
-                "Ethical Hacking", "Java Programming", "Data Communication"
-        };
-        System.out.println();
-        processMostBorrowedReport(borrowLog);
     }
 }
